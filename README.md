@@ -1,148 +1,151 @@
-<p align="center">
-  <img src="https://github.com/user-attachments/assets/6d383e82-8221-438b-9d6d-a19e998fcc59" alt="icon" width="80" style="vertical-align: middle;">
-</p>
+# Acer Predator Helios Neo 16 (PHN16-72) — Linux Compatibility Guide
 
-<h1 align="center">
-  Div Acer Manager Max
-</h1>
+> Full Linux hardware compatibility setup for the **Acer Predator Helios Neo 16 (PHN16-72)** running **Zorin OS 18.1 (Ubuntu 24.04 base)**, including low-level kernel module work, NVIDIA DKMS fixes, RGB control, and a custom mode-switching script.
 
-**Div Acer Manager Max** is a feature-rich Linux GUI utility for Acer laptops powered by the incredible [Linuwu Sense](https://github.com/0x7375646F/Linuwu-Sense) drivers. It replicates and expands on Acer’s NitroSense and PredatorSense capabilities on Linux with full fan control, performance modes, battery optimization, backlight settings, and more — all wrapped in a modern Avalonia-based UI.
+---
 
-> [!CAUTION]
-> Project is under passive development.
+## System Specs
 
-![Title Image](https://github.com/user-attachments/assets/a60898a6-a2b8-432e-b5a2-8d0a45c63484)
+| Component | Details |
+|-----------|---------|
+| **Model** | Acer Predator Helios Neo 16 (PHN16-72) |
+| **CPU** | Intel Core i5-14500HX |
+| **GPU** | NVIDIA GeForce RTX 4050 Laptop GPU |
+| **OS** | Zorin OS 18.1 (Ubuntu 24.04 base) |
+| **Kernel** | 6.15.11-061511-generic |
+| **NVIDIA Driver** | 580.159.03 |
 
-<h4 align="center">
-⭐ Please star this repository to show support. It motivates me to make the project better for everyone
-</h4>  
+---
 
-## ✨ Features
+## What Was Accomplished
 
-### ✅ Fully Implemented
+### 1. Kernel Upgrade (6.8 → 6.15.11)
+The PHN16-72 requires kernel **6.13+** for full DAMX/Linuwu Sense driver support. The stock Zorin OS kernel (6.8) was insufficient.
 
-* 🔋 **Performance / Thermal Profiles**
-  Eco, Silent, Balanced, Performance, Turbo — automatically adjusted based on AC/battery status
-  (e.g., Turbo hidden when on battery or unsupported)
+- Installed `mainline` kernel manager via PPA
+- Upgraded to kernel **6.15.11** from mainline builds
+- Manually generated missing `initramfs` for the new kernel
+- Updated GRUB to boot into the new kernel by default
 
-* 🌡 **Fan Control**
-  Manual and Auto fan speed modes
-  Manual disabled automatically when in Quiet profile
+### 2. NVIDIA DKMS Fix on Kernel 6.15
+The existing NVIDIA drivers (590, 595) failed to build on kernel 6.15 due to a GCC version mismatch:
 
-* 💡 **LCD Override Setting**
-  Direct control over LCD power behavior
+```
+cc: error: unrecognized command-line option '-fmin-function-alignment=16'
+```
 
-* 🎨 **Keyboard Backlight Timeout Control**
-  Customize the keyboard backlight timeout
+**Root cause:** Kernel 6.15.11 was compiled with GCC 14, but the system only had GCC 13.
 
-* 🔊 **Boot Animation and Sound Toggle**
-  Enable/disable Acer's startup animations and sounds
+**Fix:**
+- Installed `gcc-14` and configured it as the default via `update-alternatives`
+- Installed NVIDIA driver **580** from the `graphics-drivers` PPA
+- Manually triggered DKMS build for the new kernel
+- Configured `nvidia` module to auto-load on boot via `/etc/modules-load.d/`
 
-* 💻 **Live System Info Display**
-  Shows real-time performance profile, fan settings, calibration state, and more
+### 3. RGB Keyboard Control
 
-* 🧠 **Smart Daemon (Low Resource Use)**
+The PHN16-72's keyboard RGB is controlled through the **EC (Embedded Controller) via WMI/ACPI** — not USB/I2C, meaning standard tools like OpenRGB do not work.
 
-  * Auto-detects feature support per device
-  * Communicates with GUI in real-time
-  * Lightweight: uses \~10MB RAM
-  * Can run **independently** of GUI
-  * Recursive restart to fix software issues similar to those on Windows
+#### Facer Module (JafarAkhondali)
+- Patched `facer.c` for kernel 6.8 compatibility:
+  - Fixed `linux/unaligned.h` → `asm/unaligned.h` include
+  - Resolved `platform_profile_register` symbol mismatch by forcing `#if 1` on stub definitions
+- Successfully achieved wave RGB effect on the PHN16-72
+- **Limitation:** Rear logo/lightbar not supported (no WMI mapping for this model)
 
-* 🖥️ **Modern GUI**
+#### DAMX + Linuwu Sense (PXDiv)
+- Installed DAMX v0.9.1 with Linuwu Sense driver v25.701
+- Confirmed PHN16-72 support via quirk profile (same as PHN16-71)
+- Features working: fan control, thermal profiles, battery limiter, RGB wave, per-zone mode
+- **Limitation:** Rear logo still not exposed as a controllable feature
 
-  * Avalonia-based, clean and responsive
-  * Realtime Monitoring with Dashboard and accurate Tempreature Readings
-  * Dynamic UI hides unsupported features
-  * Real-time feedback from daemon
+#### ACPI Investigation (Logo Control)
+Conducted deep ACPI table analysis to find the rear logo WMI command:
+- Dumped and decompiled DSDT + all SSDT tables using `iasl`
+- Identified WMI GUID: `7A4DDFE7-5B5D-40B4-8595-4408E0CC7F56`
+- Located `WMBH` method in `SSDT13` at `\_SB_.PC00.WMID.WMBH`
+- Traced `ACER_CAP_TURBO_LED` → `WMID_GUID4` → method ID 2 → `WMAB` in ACPI
+- **Conclusion:** Logo flash on turbo button press is a firmware-level EC side effect, not a separately addressable WMI control. No persistent logo control exists without EC firmware modification.
+- Filed issue report to DAMX repo with full technical findings
 
-## 🧭 Compatibility
+### 4. Kernel Module Recovery
+Recovered from a broken kernel module state caused by improper `facer` installation:
+- `facer` module left WMI bus in locked state causing shutdown hangs
+- Removed blacklist on `acer_wmi`, force-unloaded `facer`, rebuilt module index
+- Restored full system stability without data loss
 
-Check your device's compatibility here: [Compatibility List](https://github.com/PXDiv/Div-Acer-Manager-Max/blob/main/Compatibility.md)
+---
 
-> Even if not here, DAMX will still work on most devices. Please file a issue on Linuwu-sense page (it will be ignored here)
+## The Predator Toggle Script
 
-## 🖥️ DAMX Installation Guide
+A custom bash script to switch between **Gaming Mode** and **Chill Mode** on demand.
 
-You can install DAMX using either of the following methods:
+### Modes
 
-### 🔗 Remote Installation
+| Mode | Driver | RGB | Fan Control | Logo |
+|------|--------|-----|-------------|------|
+| **Gaming** | Linuwu Sense + DAMX | Wave RGB | ✅ Full control | ❌ Off |
+| **Chill** | acer_wmi (stock) | Default Blue | ❌ Auto only | ✅ On |
 
-1. Open a terminal window.
+### Usage
 
-2. Run the following command:
+```bash
+predator gaming   # Switch to gaming mode, opens DAMX
+predator chill    # Switch to chill mode (reboot to apply RGB reset)
+```
 
-   ```bash
-   curl -fsSL https://raw.githubusercontent.com/PXDiv/Div-Acer-Manager-Max/refs/heads/main/scripts/remoteSetup.sh -o /tmp/setup.sh && sudo bash /tmp/setup.sh
-   ```
+### Installation
 
-3. Follow the on-screen prompts.
+1. Clone this repo:
+```bash
+git clone https://github.com/YellowPotato/acer-predator-phn16-72-linux
+cd acer-predator-phn16-72-linux
+```
 
-4. Done!
+2. Copy the script to your PATH:
+```bash
+sudo cp predator-toggle.sh /usr/local/bin/predator
+sudo chmod +x /usr/local/bin/predator
+```
 
-### 📦 Local Installation (Alternative Method)
+3. Edit the script and set your username in the facer path if needed.
 
-If the remote installation fails for some reason or you've gone offline, follow these steps:
+### Prerequisites
 
-1. Download the latest release from the **Releases** section.
+- DAMX installed via remote setup script
+- `facer` module compiled (see [JafarAkhondali's repo](https://github.com/JafarAkhondali/acer-predator-turbo-and-rgb-keyboard-linux-module))
+- Kernel 6.13+
+- NVIDIA driver 580+
 
-2. Extract the downloaded package.
+---
 
-3. Make the `setup.sh` script executable:
+## Known Limitations
 
-   ```bash
-   chmod +x setup.sh
-   ```
+| Feature | Status | Notes |
+|---------|--------|-------|
+| Wave RGB (keyboard) | ✅ Working | Via DAMX/Linuwu Sense |
+| Static RGB (keyboard) | ✅ Working | Via facer or DAMX |
+| Fan Control | ✅ Working | Via DAMX |
+| Thermal Profiles | ✅ Working | Via DAMX |
+| Battery Limiter | ✅ Working | Via DAMX |
+| Rear Logo/Lightbar | ❌ Not supported | EC firmware level, no WMI mapping |
+| OpenRGB | ❌ Not compatible | Keyboard uses WMI/ACPI, not USB/I2C |
 
-4. Run the script:
+---
 
-   * Right-click the setup file and choose **“Run in Terminal”**,
-     or open a terminal in the folder and run:
+## References
 
-     ```bash
-     ./setup.sh
-     ```
+- [DAMX — Div Acer Manager Max](https://github.com/PXDiv/Div-Acer-Manager-Max)
+- [Linuwu Sense Drivers](https://github.com/0x7375646F/Linuwu-Sense)
+- [JafarAkhondali — facer module](https://github.com/JafarAkhondali/acer-predator-turbo-and-rgb-keyboard-linux-module)
+- [DAMX Compatibility List](https://github.com/PXDiv/Div-Acer-Manager-Max/blob/main/Compatibility.md)
 
-5. When prompted, choose an option from the menu:
+---
 
-   * `1` → Install
-   * `2` → Install without Drivers
-   * `3` → Uninstall
-   * `4` → Reinstall/Update
+## Contributing
 
-6. Reboot your system after the installation completes.
+If you have a PHN16-72 and figure out the rear logo WMI command, please open an issue or PR — it would complete the Linux experience for this model!
 
-✅ That’s it—you’re all set!
+---
 
-## 🖥️ Troubleshooting
-
-You can check the logs at /var/log/DAMX_Daemon_Log.log
-
-If you get UNKNOWN as Laptop type, try restarting (it happens sometimes)
-But if it still happens that might mean the Drivers Installation failed, Make sure you have the appropriate kernel headers to compile the drivers.
-
-Also, check out the [FAQ page](https://github.com/PXDiv/Div-Acer-Manager-Max/blob/main/FAQ.md) before opening any issues.
-
-Please open a new issue or discussion and include the logs to get support and help the project grow if you need any info, report a bug or just give ideas for the future versions of DAMX
-
-## Screenshots
-
-![image](https://github.com/user-attachments/assets/10d44e8c-14e4-4441-b60c-538af1840cf6)
-![image](https://github.com/user-attachments/assets/89217b26-b94c-4c78-8fe8-3de2b22a7095)
-![image](https://github.com/user-attachments/assets/72a7b944-5efc-4520-83b6-88069fc05723)
-![image](https://github.com/user-attachments/assets/f9a9d663-70c6-482e-a0c4-15a4ea08a8d2)
-
-## ❤️ Powered by Linuwu
-
-The custom drivers for this project [Div-Linuwu Sense project](https://github.com/PXDiv/Div-Linuwu-Sense) is built entirely on top of the [Linuwu Sense](https://github.com/0x7375646F/Linuwu-Sense) drivers — huge thanks to their developers for enabling hardware-level access on Acer laptops.
-
-## 🤝 Contributing
-
-* Report bugs or request features via GitHub Issues
-* Submit pull requests to improve code or UI
-* Help test on different Acer laptop models
-
-## 📄 License
-
-This project is licensed under the **GNU General Public License v3.0**.  
-See the [LICENSE](LICENSE) file for details.
+*Built and documented by [Kristoforus Nahak Trome](https://github.com/YellowPotato) — because Linux on gaming laptops should just work.*
